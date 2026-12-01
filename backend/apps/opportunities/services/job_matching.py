@@ -45,12 +45,8 @@ SKILL_ALIASES = {
         "API Development": [
         "api development",
         "api integration",
-        "api",
-        "apis",
-        "rest api",
-        "rest apis",
-        "restful api",
-        "restful apis",
+        "api design",
+        "api implementation",
     ],
     "Automated Testing": ["automated testing", "test automation"],
     "Pytest": ["pytest"],
@@ -119,13 +115,11 @@ def candidate_skill_set(candidate):
         if canonical:
             skills.add(canonical)
 
-
-            # Backend frameworks are relevant evidence for API development.
-        if skills.intersection({"Django", "Flask", "Laravel"}):
-            skills.add("API Development")
+    # Backend frameworks are relevant evidence for API development.
+    if skills.intersection({"Django", "Flask", "Laravel"}):
+        skills.add("API Development")
 
     return skills
-
 
 def classify_role(title):
     """
@@ -344,29 +338,30 @@ def classify_job_location(job):
         }
 
     if remote_type == "remote":
-        restricted_regions = [
-            "us only", "usa only", "united states",
-            "uk only", "united kingdom",
-            "canada only", "canada",
-            "europe", "european union",
-            "latin america", "south america",
-            "asia", "middle east",
-            "australia", "new zealand",
-            "germany", "netherlands", "france",
-            "switzerland", "ireland", "spain",
-            "italy", "poland", "sweden",
-            "berlin", "paris", "london", "zurich",
-            "zürich", "amsterdam", "toronto",
-            "munich", "hamburg", "basel",
-            "nuremberg", "frankfurt",
+        restricted_region_names = (
+            r"us|usa|united states|uk|united kingdom|canada|"
+            r"europe|european union|eu|latin america|south america|"
+            r"asia|middle east|australia|new zealand|germany|"
+            r"netherlands|france|switzerland|ireland|spain|italy|"
+            r"poland|sweden"
+        )
+
+        restriction_patterns = [
+            rf"\b(?:{restricted_region_names})\s+only\b",
+            rf"\bonly\s+(?:{restricted_region_names})\b",
+            rf"\bmust be based in\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\bmust be located in\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\bapplicants must be based in\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\bcandidates must be based in\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\bremote within\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\bremote in\s+(?:the\s+)?(?:{restricted_region_names})\s+only\b",
         ]
 
+        restriction_text = f"{location} {description}"
+
         restricted = any(
-            re.search(
-                r"(?<!\w)" + re.escape(region) + r"(?!\w)",
-                location,
-            )
-            for region in restricted_regions
+            re.search(pattern, restriction_text)
+            for pattern in restriction_patterns
         )
 
         explicit_kenya_exclusion = [
@@ -390,14 +385,13 @@ def classify_job_location(job):
             )
         )
 
-        if (
-            restricted
-            or any(
-                re.search(pattern, description)
-                for pattern in explicit_kenya_exclusion
-            )
-            or africa_limited_list
-        ):
+        kenya_excluded = any(
+            re.search(pattern, description)
+            for pattern in explicit_kenya_exclusion
+        )
+
+        # Explicit exclusions take precedence over general eligibility.
+        if kenya_excluded or africa_limited_list:
             return {
                 "location_category": "remote_restricted",
                 "location_group": "restricted_remote",
@@ -424,6 +418,8 @@ def classify_job_location(job):
             r"remote within africa",
             r"hire across africa",
             r"hiring across africa",
+            r"hire.{0,40}across africa",
+            r"hiring.{0,40}across africa",
         ]
 
         if any(
@@ -467,6 +463,19 @@ def classify_job_location(job):
                 "location_explanation": (
                     "The listing explicitly indicates a worldwide "
                     "or global remote work model."
+                ),
+            }
+
+        # Apply general geographic restrictions only afterwards.
+        if restricted:
+            return {
+                "location_category": "remote_restricted",
+                "location_group": "restricted_remote",
+                "location_accessibility_score": 15,
+                "location_priority": 4,
+                "location_explanation": (
+                    "The advertised hiring geography excludes or "
+                    "does not include Kenya."
                 ),
             }
 
