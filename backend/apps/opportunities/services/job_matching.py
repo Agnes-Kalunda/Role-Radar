@@ -540,7 +540,19 @@ def match_one_job(candidate, job):
         for field in ("title", "description", "requirements")
     )
 
-    detected_job_skills = find_skills(job_text)
+    required_skills = job.get("required_skills") or []
+
+    if isinstance(required_skills, str):
+        required_skills = re.split(r"[,;|]", required_skills)
+
+    required_skill_text = " ".join(
+        item.get("name", "") if isinstance(item, dict) else str(item)
+        for item in required_skills
+    )
+
+    detected_job_skills = find_skills(
+        f"{job_text} {required_skill_text}"
+    )
 
     matched_skills = sorted(
         candidate_skills.intersection(detected_job_skills)
@@ -608,12 +620,6 @@ def match_one_job(candidate, job):
     ):
         final_score = min(final_score, 69)
 
-    if final_score >= 80:
-        recommendation = "strong_match"
-    elif final_score >= 60:
-        recommendation = "potential_match"
-    else:
-        recommendation = "weak_match"
 
     explanation = (
         f"Role category: {role_category}. "
@@ -644,6 +650,13 @@ def match_one_job(candidate, job):
         (final_score * 0.75)
         + (location_data["location_accessibility_score"] * 0.25)
     )
+
+    if overall_priority_score >= 80:
+        recommendation = "strong_match"
+    elif overall_priority_score >= 60:
+        recommendation = "potential_match"
+    else:
+        recommendation = "weak_match"
 
     return {
         "job": job,

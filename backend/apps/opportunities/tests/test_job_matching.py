@@ -770,6 +770,61 @@ class JobMatchingTests(SimpleTestCase):
             result["score_breakdown"]["skills"],
         )
 
+    def test_required_skills_as_strings_are_included_in_matching(self):
+        job = {
+            "title": "Backend Developer",
+            "description": "Build backend applications.",
+            "requirements": "",
+            "required_skills": ["Python", "Django", "Redis"],
+            "location": "Nairobi, Kenya",
+            "remote_type": "onsite",
+        }
+
+        result = match_one_job(self.candidate, job)
+
+        self.assertIn("Python", result["strengths"])
+        self.assertIn("Django", result["strengths"])
+        self.assertIn("Redis", result["gaps"])
+
+    def test_required_skills_as_dictionaries_are_included_in_matching(self):
+        job = {
+            "title": "Backend Developer",
+            "description": "Build backend applications.",
+            "requirements": "",
+            "required_skills": [
+                {"name": "Python"},
+                {"name": "Django"},
+                {"name": "Redis"},
+            ],
+            "location": "Nairobi, Kenya",
+            "remote_type": "onsite",
+        }
+
+        result = match_one_job(self.candidate, job)
+
+        self.assertIn("Python", result["strengths"])
+        self.assertIn("Django", result["strengths"])
+        self.assertIn("Redis", result["gaps"])
+
+    def test_restricted_remote_job_is_not_a_strong_recommendation(self):
+        job = {
+            "title": "Backend Developer",
+            "description": (
+                "Python Django PostgreSQL Docker. "
+                "Kenya is not eligible for this role."
+            ),
+            "requirements": "",
+            "location": "",
+            "remote_type": "remote",
+        }
+
+        result = match_one_job(self.candidate, job)
+
+        self.assertGreaterEqual(result["match_score"], 90)
+        self.assertEqual(result["location_category"], "remote_restricted")
+        self.assertLess(result["overall_priority_score"], 80)
+        self.assertEqual(result["recommendation"], "potential_match")
+
     def test_matching_returns_strengths_and_gaps(self):
         job = {
             "title": "Backend Developer",
