@@ -66,6 +66,16 @@ class SkillDetectionTests(SimpleTestCase):
             {"Python", "PostgreSQL", "Docker"},
         )
 
+    def test_missing_candidate_skills_returns_empty_set(self):
+        skills = candidate_skill_set({})
+
+        self.assertSetEqual(skills, set())
+
+    def test_none_candidate_skills_returns_empty_set(self):
+        skills = candidate_skill_set({"skills": None})
+
+        self.assertSetEqual(skills, set())
+
     def test_backend_frameworks_infer_api_development(self):
         candidate = {
             "skills": ["Django", "Flask"]
@@ -177,6 +187,42 @@ class ExperienceScoringTests(SimpleTestCase):
         score = calculate_experience_score(
             {"years_of_experience": 2},
             {"title": "Backend Developer"},
+        )
+
+        self.assertEqual(score, 70)
+
+    def test_missing_experience_returns_neutral_score(self):
+        score = calculate_experience_score(
+            {},
+            {"title": "Backend Developer"},
+        )
+
+        self.assertEqual(score, 70)
+
+    def test_invalid_experience_returns_neutral_score(self):
+        score = calculate_experience_score(
+            {"years_of_experience": "two"},
+            {"title": "Backend Developer"},
+        )
+
+        self.assertEqual(score, 70)
+
+    def test_negative_experience_returns_neutral_score(self):
+        score = calculate_experience_score(
+            {"years_of_experience": -2},
+            {"title": "Backend Developer"},
+        )
+
+        self.assertEqual(score, 70)
+
+    def test_none_job_fields_do_not_raise_errors(self):
+        score = calculate_experience_score(
+            {"years_of_experience": 2},
+            {
+                "title": None,
+                "description": None,
+                "requirements": None,
+            },
         )
 
         self.assertEqual(score, 70)
@@ -322,6 +368,356 @@ class JobLocationTests(SimpleTestCase):
             "remote_restricted",
         )
 
+
+    def test_none_location_fields_do_not_raise_errors(self):
+        result = classify_job_location({
+            "location": None,
+            "remote_type": "remote",
+            "description": None,
+            "requirements": None,
+        })
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_eligibility_unclear",
+        )
+
+
+    def test_country_mentions_do_not_automatically_exclude_kenya(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": (
+                "Our team has colleagues in Africa, Morocco "
+                "and South Africa."
+            ),
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_eligibility_unclear",
+        )
+
+
+    def test_explicit_regional_restriction_overrides_worldwide_wording(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": (
+                "We are a globally distributed team. "
+                "Applicants must be based in the United States only."
+            ),
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_restricted",
+        )
+
+
+    def test_explicit_restriction_overrides_africa_eligibility(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": (
+                "We hire across Africa. However, applicants must "
+                "be based in the United States only."
+            ),
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_restricted",
+        )
+
+    def test_us_based_applicants_only_is_restricted(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": "US-based applicants only.",
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+
+    def test_residents_of_eu_only_is_restricted(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": "Residents of the EU only.",
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+
+    def test_uk_work_authorization_does_not_imply_residence_restriction(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": "Must be authorized to work in the UK.",
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+        self.assertEqual(
+            result["location_category"],
+            "remote_eligibility_unclear",
+        )
+
+    def test_us_headquarters_does_not_imply_us_only_hiring(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": (
+                "Our headquarters are in the United States. "
+                "We hire remotely across the world."
+            ),
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_worldwide",
+        )
+
+    def test_must_reside_in_uk_is_restricted(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": "Applicants must reside in the UK.",
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_restricted",
+        )
+
+    def test_eu_residents_only_is_restricted(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": "EU residents only.",
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_restricted",
+        )
+
+    def test_eu_based_team_does_not_imply_eu_only_hiring(self):
+        job = {
+            "location": "Remote",
+            "remote_type": "remote",
+            "description": (
+                "Join our EU-based engineering team. "
+                "We hire worldwide."
+            ),
+            "requirements": "",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_worldwide",
+        )
+
+
+    def test_united_states_based_applicants_only_is_restricted(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Applicants must be based in the United States.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+
+    def test_remote_within_united_kingdom_is_restricted(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Remote within the United Kingdom.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+
+    def test_european_union_residents_only_is_restricted(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Residents of the European Union only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+
+    def test_not_restricted_to_us_is_not_classified_as_restricted(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Remote role, not restricted to US applicants.",
+        }
+        result = classify_job_location(job)
+        self.assertNotEqual(result["location_category"], "remote_restricted")
+
+
+    def test_us_applicants_are_not_the_only_eligible_candidates(self):
+        job = {
+            "remote_type": "remote",
+            "description": "US applicants are not the only eligible candidates.",
+        }
+        result = classify_job_location(job)
+        self.assertNotEqual(result["location_category"], "remote_restricted")
+
+
+    def test_not_us_only_does_not_imply_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Worldwide applicants welcome, not US-only.",
+        }
+        result = classify_job_location(job)
+        self.assertNotEqual(result["location_category"], "remote_restricted")
+
+    def test_not_us_only_with_space_does_not_imply_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": (
+                "Worldwide applicants welcome, not US only."
+            ),
+        }
+        result = classify_job_location(job)
+        self.assertEqual(
+            result["location_category"],
+            "remote_worldwide",
+        )
+
+    def test_not_uk_only_does_not_imply_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Worldwide applicants welcome, not UK only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(
+            result["location_category"],
+            "remote_worldwide",
+        )
+
+    def test_not_eu_only_does_not_imply_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Worldwide applicants welcome, not EU only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(
+            result["location_category"],
+            "remote_worldwide",
+        )
+
+
+    def test_us_applicants_only_remains_restricted(self):
+        job = {
+            "remote_type": "remote",
+            "description": "This role is open to US applicants only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_applicants_must_reside_in_us_only(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Applicants must reside in the United States only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+
+    def test_only_candidates_based_in_uk_are_eligible(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Only candidates based in the United Kingdom are eligible.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_us_only_restriction_overrides_worldwide_hiring(self):
+        job = {
+            "remote_type": "remote",
+            "description": (
+                "We hire worldwide. "
+                "Applicants must be based in the United States only."
+            ),
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_us_based_candidates_only_is_restricted(self):
+        job = {
+            "remote_type": "remote",
+            "description": "US-based candidates only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_candidates_must_be_located_in_us(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Candidates must be located in the United States.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_us_work_authorization_does_not_imply_residence_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Applicants must be authorized to work in the United States.",
+        }
+        result = classify_job_location(job)
+        self.assertNotEqual(result["location_category"], "remote_restricted")
+
+    def test_us_residence_requirement_is_restricted(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Applicants must reside in the United States.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_explicit_kenya_exclusion_overrides_kenya_location(self):
+        job = {
+            "location": "Nairobi, Kenya",
+            "remote_type": "remote",
+            "description": "Kenya is not eligible for this role.",
+        }
+
+        result = classify_job_location(job)
+
+        self.assertEqual(
+            result["location_category"],
+            "remote_restricted",
+        )
+
+
+
+
 class JobMatchingTests(SimpleTestCase):
 
     def setUp(self):
@@ -369,6 +765,10 @@ class JobMatchingTests(SimpleTestCase):
 
         self.assertLessEqual(result["match_score"], 39)
         self.assertEqual(result["recommendation"], "weak_match")
+        self.assertEqual(
+            result["technical_match_score"],
+            result["score_breakdown"]["skills"],
+        )
 
     def test_matching_returns_strengths_and_gaps(self):
         job = {
@@ -413,3 +813,167 @@ class JobMatchingTests(SimpleTestCase):
             results[0]["overall_priority_score"],
             results[1]["overall_priority_score"],
         )
+
+
+    def test_none_job_fields_do_not_crash_matching(self):
+        job = {
+            "title": None,
+            "description": None,
+            "requirements": None,
+            "location": None,
+            "remote_type": "remote",
+        }
+
+        result = match_one_job(self.candidate, job)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result["location_category"],
+            "remote_eligibility_unclear",
+        )
+
+    def test_invalid_experience_does_not_crash_seniority_matching(self):
+        candidate = {
+            **self.candidate,
+            "years_of_experience": "two",
+        }
+
+        job = {
+            "title": "Senior Backend Developer",
+            "description": "Python Django PostgreSQL Docker",
+            "requirements": "",
+            "location": "Remote",
+            "remote_type": "remote",
+        }
+
+        result = match_one_job(candidate, job)
+        self.assertIsNotNone(result)
+
+
+    def test_missing_experience_is_not_treated_as_zero_for_seniority_cap(self):
+        candidate = {
+            key: value
+            for key, value in self.candidate.items()
+            if key != "years_of_experience"
+        }
+
+        job = {
+            "title": "Senior Backend Developer",
+            "description": "Python Django PostgreSQL Docker",
+            "requirements": "",
+            "location": "Remote",
+            "remote_type": "remote",
+        }
+
+        result = match_one_job(candidate, job)
+        self.assertGreater(result["match_score"], 69)
+
+    def test_string_candidate_skills_are_parsed(self):
+        candidate = {
+            "skills": "Python, Django, PostgreSQL"
+        }
+
+        skills = candidate_skill_set(candidate)
+
+        self.assertTrue(
+            any(skill.lower() == "python" for skill in skills)
+        )
+        self.assertTrue(
+            any(skill.lower() == "django" for skill in skills)
+        )
+        self.assertTrue(
+            any(skill.lower() == "postgresql" for skill in skills)
+        )
+
+from django.test import SimpleTestCase
+
+
+class LocationEdgeCaseTests(SimpleTestCase):
+
+    def test_not_canada_only_does_not_imply_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Worldwide applicants welcome, not Canada only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_worldwide")
+
+    def test_not_australia_only_does_not_imply_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": "Worldwide applicants welcome, not Australia only.",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_worldwide")
+
+    def test_restriction_in_location_field_is_detected(self):
+        job = {
+            "location": "Remote - US only",
+            "remote_type": "remote",
+            "description": "",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_kenya_exclusion_overrides_worldwide_eligibility(self):
+        job = {
+            "remote_type": "remote",
+            "description": (
+                "We hire worldwide. However, Kenya is not eligible."
+            ),
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_specific_regional_restriction_overrides_worldwide_eligibility(self):
+        job = {
+            "remote_type": "remote",
+            "description": (
+                "We hire worldwide, but applicants must be based "
+                "in the United States."
+            ),
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "remote_restricted")
+
+    def test_missing_and_unrecognized_remote_types_are_unknown(self):
+        for remote_type in (None, "", "flexible"):
+            with self.subTest(remote_type=remote_type):
+                job = {
+                    "location": "",
+                    "remote_type": remote_type,
+                    "description": "",
+                }
+                result = classify_job_location(job)
+                self.assertEqual(
+                    result["location_category"],
+                    "location_unknown",
+                )
+
+    def test_hybrid_job_without_location_is_unknown(self):
+        job = {
+            "remote_type": "hybrid",
+            "location": "",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "location_unknown")
+
+    def test_onsite_job_without_location_is_unknown(self):
+        job = {
+            "remote_type": "onsite",
+            "location": "",
+        }
+        result = classify_job_location(job)
+        self.assertEqual(result["location_category"], "location_unknown")
+
+
+    def test_not_only_us_applicants_does_not_imply_restriction(self):
+        job = {
+            "remote_type": "remote",
+            "description": (
+                "We welcome not only US applicants, but applicants "
+                "from other countries too."
+            ),
+        }
+        result = classify_job_location(job)
+        self.assertNotEqual(result["location_category"], "remote_restricted")

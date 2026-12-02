@@ -102,8 +102,11 @@ def find_skills(text):
 
 def candidate_skill_set(candidate):
     skills = set()
+    raw_skills = candidate.get("skills") or []
 
-    for item in candidate.get("skills", []):
+    if isinstance(raw_skills, str):
+        raw_skills = re.split(r"[,;|]", raw_skills)
+    for item in raw_skills:
         name = (
             item.get("name", "")
             if isinstance(item, dict)
@@ -211,13 +214,21 @@ def classify_role(title):
 
 
 def calculate_experience_score(candidate, job):
-    candidate_years = float(
-        candidate.get("years_of_experience") or 0
-    )
+    raw_years = candidate.get("years_of_experience")
 
-    title = normalize_text(job.get("title", ""))
+    try:
+        candidate_years = float(raw_years)
+        if candidate_years < 0:
+            candidate_years = None
+    except (TypeError, ValueError):
+        candidate_years = None
 
-    # Explicit seniority indicators.
+    title = normalize_text(job.get("title"))
+    description = normalize_text(job.get("description"))
+    requirements = normalize_text(job.get("requirements"))
+
+    text = f"{title} {description} {requirements}"
+
     seniority_terms = [
         "senior",
         "lead",
@@ -238,21 +249,13 @@ def calculate_experience_score(candidate, job):
         "trainee",
     ]
 
-    text = normalize_text(
-        job.get("title", "")
-        + " "
-        + job.get("description", "")
-        + " "
-        + job.get("requirements", "")
-    )
-
-    required_years = None
-
     patterns = [
         r"(?:at least|minimum of|min\.?)\s*(\d+)\s*\+?\s*years?",
         r"(\d+)\s*-\s*\d+\s+years?\s+(?:of\s+)?experience",
         r"(\d+)\s*\+?\s+years?\s+(?:of\s+)?(?:professional\s+)?experience",
     ]
+
+    required_years = None
 
     for pattern in patterns:
         match = re.search(pattern, text)
@@ -261,13 +264,18 @@ def calculate_experience_score(candidate, job):
             required_years = int(match.group(1))
             break
 
+    # Unknown candidate experience: use a neutral score.
+    if candidate_years is None:
+        return 70
+
     if required_years is not None:
         if required_years == 0:
             return 100
 
-        return min(100, round(
-            candidate_years / required_years * 100
-        ))
+        return min(
+            100,
+            round(candidate_years / required_years * 100)
+        )
 
     if any(term in title for term in seniority_terms):
         return 40 if candidate_years < 5 else 75
@@ -276,16 +284,6 @@ def calculate_experience_score(candidate, job):
         return 100
 
     return 70
-
-
-
-KENYA_LOCATIONS = [
-    "kenya", "nairobi", "mombasa", "kisumu", "nakuru",
-    "eldoret", "kiambu", "thika", "nyeri", "machakos",
-    "naivasha", "kakamega", "meru", "nanyuki", "kitale",
-    "garissa", "kilifi", "malindi",
-]
-
 
 
 def classify_job_location(job):
@@ -297,8 +295,8 @@ def classify_job_location(job):
     remote_type = normalize_text(job.get("remote_type", ""))
 
     description = normalize_text(
-        job.get("description", "") + " " +
-        job.get("requirements", "")
+        f"{job.get('description') or ''} "
+        f"{job.get('requirements') or ''}"
     )
 
     kenya_locations = [
@@ -316,6 +314,33 @@ def classify_job_location(job):
         )
         for place in kenya_locations
     )
+
+    explicit_kenya_exclusion = [
+        r"not available in kenya",
+        r"cannot hire in kenya",
+        r"kenya is not eligible",
+        r"kenya is not supported",
+        r"excluding kenya",
+        r"kenya is excluded",
+        r"do not hire in kenya",
+    ]
+
+    kenya_excluded = any(
+        re.search(pattern, description)
+        for pattern in explicit_kenya_exclusion
+    )
+
+    if remote_type == "remote" and kenya_excluded:
+        return {
+            "location_category": "remote_restricted",
+            "location_group": "restricted_remote",
+            "location_accessibility_score": 15,
+            "location_priority": 4,
+            "location_explanation": (
+                "The advertised hiring geography excludes or "
+                "does not include Kenya."
+            ),
+        }
 
     if is_kenya_based:
         if remote_type == "remote":
@@ -339,22 +364,30 @@ def classify_job_location(job):
 
     if remote_type == "remote":
         restricted_region_names = (
-            r"us|usa|united states|uk|united kingdom|canada|"
-            r"europe|european union|eu|latin america|south america|"
-            r"asia|middle east|australia|new zealand|germany|"
-            r"netherlands|france|switzerland|ireland|spain|italy|"
-            r"poland|sweden"
+            r"united states|usa|us|united kingdom|uk|"
+            r"european union|europe|eu|latin america|south america|"
+            r"middle east|new zealand|canada|australia|asia|"
+            r"germany|netherlands|france|switzerland|ireland|"
+            r"spain|italy|poland|sweden"
         )
 
         restriction_patterns = [
-            rf"\b(?:{restricted_region_names})\s+only\b",
-            rf"\bonly\s+(?:{restricted_region_names})\b",
+            rf"(?<!\bnot )\b(?:{restricted_region_names})\s+only\b",
+            rf"(?<!\bnot )\bonly\s+(?:{restricted_region_names})\b",
             rf"\bmust be based in\s+(?:the\s+)?(?:{restricted_region_names})\b",
             rf"\bmust be located in\s+(?:the\s+)?(?:{restricted_region_names})\b",
             rf"\bapplicants must be based in\s+(?:the\s+)?(?:{restricted_region_names})\b",
             rf"\bcandidates must be based in\s+(?:the\s+)?(?:{restricted_region_names})\b",
             rf"\bremote within\s+(?:the\s+)?(?:{restricted_region_names})\b",
             rf"\bremote in\s+(?:the\s+)?(?:{restricted_region_names})\s+only\b",
+            rf"\b(?:{restricted_region_names})[- ]based (?:applicants|candidates) only\b",
+            rf"\bapplicants must reside in\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\bapplicants must be located in\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\b(?:residents|citizens) of\s+(?:the\s+)?(?:{restricted_region_names}) only\b",
+            rf"\b(?:{restricted_region_names}) residents only\b",
+            rf"\b(?:hiring|employment) restricted to\s+(?:the\s+)?(?:{restricted_region_names})\b",
+            rf"\bopen to\s+(?:the\s+)?(?:{restricted_region_names})\s+applicants only\b",
+            rf"\bonly candidates based in\s+(?:the\s+)?(?:{restricted_region_names})\b",
         ]
 
         restriction_text = f"{location} {description}"
@@ -364,34 +397,8 @@ def classify_job_location(job):
             for pattern in restriction_patterns
         )
 
-        explicit_kenya_exclusion = [
-            r"not available in kenya",
-            r"cannot hire in kenya",
-            r"kenya is not eligible",
-            r"kenya is not supported",
-            r"excluding kenya",
-            r"kenya is excluded",
-            r"do not hire in kenya",
-        ]
-
-        africa_limited_list = (
-            re.search(
-                r"africa.{0,100}morocco.{0,100}south africa",
-                description,
-            )
-            or re.search(
-                r"africa.{0,100}south africa.{0,100}morocco",
-                description,
-            )
-        )
-
-        kenya_excluded = any(
-            re.search(pattern, description)
-            for pattern in explicit_kenya_exclusion
-        )
-
-        # Explicit exclusions take precedence over general eligibility.
-        if kenya_excluded or africa_limited_list:
+        # Apply general geographic restrictions only afterwards.
+        if restricted:
             return {
                 "location_category": "remote_restricted",
                 "location_group": "restricted_remote",
@@ -437,6 +444,8 @@ def classify_job_location(job):
                 ),
             }
 
+
+
         worldwide_patterns = [
             r"work from anywhere",
             r"anywhere in the world",
@@ -449,6 +458,12 @@ def classify_job_location(job):
             r"global.{0,40}fully remote",
             r"hire anywhere in the world",
             r"remote from any country",
+            r"hire remotely across the world",
+            r"remote(?:ly)? across the world",
+            r"hiring across the world",
+            r"hire worldwide",
+            r"hiring worldwide",
+            r"\bworldwide applicants welcome\b",
         ]
 
         if any(
@@ -466,18 +481,7 @@ def classify_job_location(job):
                 ),
             }
 
-        # Apply general geographic restrictions only afterwards.
-        if restricted:
-            return {
-                "location_category": "remote_restricted",
-                "location_group": "restricted_remote",
-                "location_accessibility_score": 15,
-                "location_priority": 4,
-                "location_explanation": (
-                    "The advertised hiring geography excludes or "
-                    "does not include Kenya."
-                ),
-            }
+
 
         return {
             "location_category": "remote_eligibility_unclear",
@@ -531,11 +535,10 @@ def match_one_job(candidate, job):
         job.get("title", "")
     )
 
-    job_text = " ".join([
-        job.get("title", ""),
-        job.get("description", ""),
-        job.get("requirements", ""),
-    ])
+    job_text = " ".join(
+        str(job.get(field) or "")
+        for field in ("title", "description", "requirements")
+    )
 
     detected_job_skills = find_skills(job_text)
 
@@ -589,9 +592,19 @@ def match_one_job(candidate, job):
         "chief",
     ]
 
+    raw_years = candidate.get("years_of_experience")
+
+    try:
+        candidate_years = float(raw_years)
+        if candidate_years < 0:
+            candidate_years = None
+    except (TypeError, ValueError):
+        candidate_years = None
+
     if (
-        any(term in title for term in seniority_terms)
-        and float(candidate.get("years_of_experience") or 0) < 5
+        candidate_years is not None
+        and any(term in title for term in seniority_terms)
+        and candidate_years < 5
     ):
         final_score = min(final_score, 69)
 
@@ -635,7 +648,7 @@ def match_one_job(candidate, job):
     return {
         "job": job,
         "match_score": final_score,
-        "technical_match_score": final_score,
+        "technical_match_score": round(skill_score),
         "recommendation": recommendation,
         "strengths": matched_skills,
         "gaps": missing_skills,
